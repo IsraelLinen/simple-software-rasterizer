@@ -2,23 +2,12 @@
 #include <stdlib.h>
 #include <math.h>
 #include <stdio.h>
+#include "rasterizer.h"
+#include "vector.h"
 
 float edge_function(Vertex v0, Vertex v1, float px, float py);
-
-typedef struct
-{
-    float x, y;
-    float r, g, b;
-} Vertex;
-
-typedef struct
-{
-    int width;
-    int height;
-
-    // this data type has no padding
-    unsigned char *data;
-} FrameBuffer;
+float LinearInterpolate(float x0, float y0, float x1, float y1, int x);
+Vertex ConvertVertexToScreenSpace(Vertex nv, FrameBuffer *fb);
 
 FrameBuffer createFrameBuffer(int width, int height)
 {
@@ -48,28 +37,75 @@ float edge_function(Vertex v0, Vertex v1, float px, float py)
 
 void RasterizeTriangle(FrameBuffer *fb, Vertex v0, Vertex v1, Vertex v2)
 {
+    Vertex v0Screen = ConvertVertexToScreenSpace(v0, fb);
+    Vertex v1Screen = ConvertVertexToScreenSpace(v1, fb);
+    Vertex v2Screen = ConvertVertexToScreenSpace(v2, fb);
+
     // Compute bounding box
-    int min_x = (int)fminf(fminf(v0.x, v1.x), v2.x);
-    int max_x = (int)fmaxf(fmaxf(v0.x, v1.x), v2.x);
-    int min_y = (int)fminf(fminf(v0.y, v1.y), v2.y);
-    int max_y = (int)fmaxf(fmaxf(v0.y, v1.y), v2.y);
+    int minX = (int)fminf(fminf(v0Screen.x, v1Screen.x), v2Screen.x);
+    int maxX = (int)fmaxf(fmaxf(v0Screen.x, v1Screen.x), v2Screen.x);
+    int minY = (int)fminf(fminf(v0Screen.y, v1Screen.y), v2Screen.y);
+    int maxY = (int)fmaxf(fmaxf(v0Screen.y, v1Screen.y), v2Screen.y);
 
-    // Iterate through pixels in the bounding box
-    for (int y = min_y; y <= max_y; y++)
+    Vector2 v01, v12, v20;
+
+    //need to make sure the points are down in a clockwise fashion
+    v01 = Vector2FromPoints(v0Screen.x, v0Screen.y, v1Screen.x, v1Screen.y);
+    v12 = Vector2FromPoints(v1Screen.x, v1Screen.y, v2Screen.x, v2Screen.y);
+    v20 = Vector2FromPoints(v2Screen.x, v2Screen.y, v0Screen.x, v0Screen.y);
+
+    Vector2 v0P,v1P,v2P;
+    float v01PDot,v12PDot,v20PDot;
+
+    for (int x = minX; x < maxX; x++)
     {
-        for (int x = min_x; x <= max_x; x++)
+        for (int y = minY; y < maxY; y++)
         {
-            // Evaluate edge functions
-            float w0 = edge_function(v1, v2, x + 0.5f, y + 0.5f);
-            float w1 = edge_function(v2, v0, x + 0.5f, y + 0.5f);
-            float w2 = edge_function(v0, v1, x + 0.5f, y + 0.5f);
+            v0P = Vector2FromPoints(v0Screen.x, v0Screen.y, x, y);
+            v01PDot = Vector2DotProduct(Vector2Perpendicular(v01), v0P);
 
-            // Check if the point is inside the triangle
-            if ((w0 >= 0 && w1 >= 0 && w2 >= 0) ||
-                (w0 <= 0 && w1 <= 0 && w2 <= 0))
-            {
-                SetPixel(fb, x, y, v0.r, v0.g, v0.b);
-            }
+            v1P = Vector2FromPoints(v1Screen.x, v1Screen.y, x, y);
+            v12PDot = Vector2DotProduct(Vector2Perpendicular(v12), v1P);
+
+            v2P = Vector2FromPoints(v2Screen.x, v2Screen.y, x, y);
+            v20PDot = Vector2DotProduct(Vector2Perpendicular(v20), v2P);
+
+
+            if (v01PDot > 0 && v12PDot > 0 && v20PDot > 0)
+                SetPixel(fb, x, y, v0.r, v0.g, (float)(maxY-y+x)/(maxY-minY+x));
+                
+            
         }
     }
+}
+
+void RasterizeLine(FrameBuffer *fb, Vertex v1, Vertex v2)
+{
+    Vertex v1Screen = ConvertVertexToScreenSpace(v1, fb);
+    Vertex v2Screen = ConvertVertexToScreenSpace(v2, fb);
+    int minX = (int)fminf(v1Screen.x, v2Screen.x);
+    int maxX = (int)fmaxf(v1Screen.x, v2Screen.x);
+
+    for (int i = minX; i < maxX; i++)
+    {
+        int y = (int)LinearInterpolate(v1Screen.x, v1Screen.y, v2Screen.x, v2Screen.y, i);
+        SetPixel(fb, i, y, v1.r, v1.g, v1.b);
+    }
+}
+
+Vertex ConvertVertexToScreenSpace(Vertex nv, FrameBuffer *fb)
+{
+    Vertex screenSpace;
+    screenSpace.x = (nv.x + 1.0f) * fb->width / 2.0f;
+    screenSpace.y = (nv.y + 1.0f) * fb->height / 2.0f;
+    screenSpace.r = nv.r;
+    screenSpace.g = nv.g;
+    screenSpace.b = nv.b;
+    return screenSpace;
+}
+
+float LinearInterpolate(float x0, float y0, float x1, float y1, int x)
+{
+    float y = (y0 * (x1 - x) + y1 * (x - x0)) / (x1 - x0);
+    return y;
 }
